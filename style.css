@@ -19,3 +19,12 @@ body{background:#102d25}.app{max-width:1440px;min-height:100dvh;display:flex;fle
 @media(max-height:520px) and (orientation:landscape){.hand{--cw:clamp(44px,8.5dvh,64px)}}
 @media(max-width:600px) and (orientation:portrait){.hand{--cw:clamp(59px,19vw,86px)}.hand .card .corner{font-size:clamp(13px,21cqw,16px)}}
 @media(max-height:520px) and (orientation:landscape){.hand{--cw:clamp(54px,16dvh,86px)}}
+
+/* V3 — animated actions anchored to the actual four seats. */
+.motion-layer{position:fixed;inset:0;z-index:40;pointer-events:none;overflow:hidden}
+.table-cards.is-arriving>.card{visibility:hidden}
+.motion-layer .flight-card{position:absolute;max-width:none;min-width:0;margin:0;transform-origin:center;pointer-events:none;box-shadow:0 5px 12px #001a1280;will-change:transform}
+.seat.is-acting .seat-info{border-color:#ffda90;background:#efca7530;box-shadow:0 0 0 2px #f2d49b55,0 0 18px #f2d49b55}
+.seat.last-play:not(.active) .seat-info{border-color:#f2d49b65;background:#f2d49b0d}
+.pass-motion{position:absolute;transform:translate(-50%,-50%);padding:7px 12px;border:1px solid #f2d49b;border-radius:7px;background:#153b2e;color:#ffe1a0;font-size:clamp(13px,2.4vw,20px);font-weight:850;letter-spacing:.08em;white-space:nowrap;box-shadow:0 3px 12px #00160e99}
+@media(max-width:600px){.pass-motion{padding:5px 7px;letter-spacing:0}}
