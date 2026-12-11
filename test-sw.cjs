@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const scope='https://example.github.io/big-two/',handlers={},store=new Map();let online=true,fetches=0;
+class Req{constructor(url,opts={}){this.url=String(url);this.method='GET';this.mode=opts.mode||'cors';}}
+const fetch=async r=>{fetches++;if(!online)throw Error('offline');const path=new URL(r.url).pathname.replace('/big-two/','');return fs.readFileSync(__dirname+'/'+(path||'index.html'),'utf8');};
+const caches={async open(key){if(!store.has(key))store.set(key,new Map());const map=store.get(key);return {async addAll(reqs){for(const r of reqs)map.set(r.url,await fetch(r));},async match(r,opts={}){let url=r.url||String(r);if(opts.ignoreSearch)url=url.split('?')[0];return map.get(url);}};},async keys(){return [...store.keys()];},async delete(key){return store.delete(key);}};
+const self={registration:{scope},addEventListener:(n,f)=>handlers[n]=f,skipWaiting:async()=>{},clients:{claim:async()=>{}}};
+vm.runInNewContext(fs.readFileSync(__dirname+'/sw.js','utf8'),{self,caches,Request:Req,URL,fetch});
+async function event(name){let p;handlers[name]({waitUntil:x=>p=x});await p;}
+async function request(url,mode='cors'){let p;handlers.fetch({request:new Req(url,{mode}),respondWith:x=>p=x});return p;}
+(async()=>{store.set('unrelated-cache',new Map());store.set('tw-big-two:'+scope+':old',new Map());await event('install');await event('activate');assert(store.has('unrelated-cache'));assert(!store.has('tw-big-two:'+scope+':old'));online=false;const before=fetches;assert((await request(scope,'navigate')).includes('大老二'));assert((await request(scope+'?test=1','navigate')).includes('大老二'));for(const f of ['index.html','app.js','style.css','rules.js','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png'])assert(await request(scope+f));assert.equal(fetches,before);console.log('Service Worker mock install / activate / offline cache-first tests passed');})().catch(e=>{console.error(e);process.exitCode=1;});
