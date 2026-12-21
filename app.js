@@ -43,30 +43,59 @@ function selectCard(c){if(state.winner!==null||!state.hands[0].includes(c))retur
 // Capture on the stable hand container, not the cards that renderHand replaces.
 // A tap selects its starting card; a swipe never also triggers a card click.
 let handGesture=null;
+const handAnimations=new Map();
+function cancelHandAnimations(){for(const anim of handAnimations.values())anim.cancel();handAnimations.clear();}
+// Convert viewport coordinates into the fixed landscape canvas, including portrait fallback.
+function rotatedCanvas(){return window.matchMedia('(orientation: portrait)').matches;}
+function gamePoint(x,y){const b=document.body.getBoundingClientRect();return rotatedCanvas()?{x:y-b.top,y:b.right-x}:{x:x-b.left,y:y-b.top};}
+function animateHandOrder(){
+ const before=new Map([...handEl.querySelectorAll('[data-card]')].map(el=>[+el.dataset.card,rect(el)]));
+ cancelHandAnimations();handEl.classList.add('sorting-layout');
+ toggleHandOrder(state);selected.clear();message='';persist();renderHand();renderControls();
+ // FLIP: each actual card moves from its own old position (including selection lift).
+ for(const el of handEl.querySelectorAll('[data-card]')){
+  const c=+el.dataset.card,a=before.get(c),b=rect(el);if(!a)continue;
+  const dx=a.x-b.x,dy=a.y-b.y;if(Math.abs(dx)+Math.abs(dy)<.5)continue;
+  const duration=window.matchMedia('(prefers-reduced-motion: reduce)').matches?120:380;
+  const anim=el.animate([{translate:`${dx}px ${dy}px`},{translate:'0px 0px'}],{duration,easing:'cubic-bezier(.22,.72,.24,1)'});
+  handAnimations.set(c,anim);anim.onfinish=()=>{if(handAnimations.get(c)===anim)handAnimations.delete(c);};
+ }
+ handEl.classList.remove('sorting-layout');
+}
 const handEl=$('hand');
 handEl.addEventListener('pointerdown',e=>{
  if(!e.isPrimary){handGesture=null;return;}
  if(e.button!==0||state.winner!==null)return;
  const card=e.target.closest('[data-card]');
- handGesture={id:e.pointerId,x:e.clientX,y:e.clientY,card:card?Number(card.dataset.card):null,maxTravel:0,threshold:Math.max(32,Math.min(64,handEl.clientWidth*.10)),rev:revision};
+ const point=gamePoint(e.clientX,e.clientY);
+ handGesture={id:e.pointerId,x:point.x,y:point.y,card:card?Number(card.dataset.card):null,maxTravel:0,threshold:Math.max(32,Math.min(64,handEl.clientWidth*.10)),rev:revision};
  handEl.setPointerCapture(e.pointerId);
 });
 handEl.addEventListener('pointermove',e=>{
  const g=handGesture;if(!g||g.id!==e.pointerId)return;
- g.maxTravel=Math.max(g.maxTravel,Math.hypot(e.clientX-g.x,e.clientY-g.y));
+ const point=gamePoint(e.clientX,e.clientY);g.maxTravel=Math.max(g.maxTravel,Math.hypot(point.x-g.x,point.y-g.y));
 });
 handEl.addEventListener('pointerup',e=>{
  const g=handGesture;if(!g||g.id!==e.pointerId)return;handGesture=null;
  if(g.rev!==revision||state.winner!==null)return;
- const dx=e.clientX-g.x,dy=e.clientY-g.y;
- if(dx>=g.threshold&&dx>=Math.abs(dy)*1.3){toggleHandOrder(state);selected.clear();message='';persist();renderHand();renderControls();}
+ const point=gamePoint(e.clientX,e.clientY),dx=point.x-g.x,dy=point.y-g.y;
+ if(dx>=g.threshold&&dx>=Math.abs(dy)*1.3){animateHandOrder();}
  else if(Math.max(g.maxTravel,Math.hypot(dx,dy))<=12&&g.card!==null)selectCard(g.card);
 });
 for(const event of ['pointercancel','lostpointercapture'])handEl.addEventListener(event,e=>{if(handGesture?.id===e.pointerId)handGesture=null;});
 // Native pointer clicks are handled above; keyboard and assistive clicks still work.
 handEl.addEventListener('click',e=>{if(e.detail>0){e.preventDefault();e.stopImmediatePropagation();}},true);
 function renderSeats(){for(let p=0;p<4;p++){const el=$('seat'+p),n=state.hands[p].length,rec=state.recent[p];el.classList.toggle('active',motion?motion.p===p:state.winner===null&&state.turn===p);el.classList.toggle('is-acting',motion?.p===p);el.classList.toggle('last-play',!motion&&!!state.table&&state.lastPlayer===p);const name=document.createElement('span');name.className='seat-name';name.textContent=NAMES[p];const count=document.createElement('span');count.className='seat-count'+(n===1?' danger':'');count.textContent=n===1?'報單 · 1 張':`${n} 張`;const info=document.createElement('div');info.className='seat-info';info.append(name,count);el.replaceChildren(info);if(p!==0){const backs=document.createElement('div');backs.className='backs';backs.setAttribute('aria-hidden','true');backs.style.setProperty('--back-gaps',Math.max(1,n-1));for(let i=0;i<n;i++){const b=document.createElement('span');b.className='back';b.style.setProperty('--i',i);backs.append(b);}const action=document.createElement('span');action.className='seat-action';action.textContent=rec?.pass?'Pass':rec?.move?B.LABELS[rec.move.type]:'';el.append(backs,action);}}}
-function renderHand(){const el=$('hand');el.replaceChildren(...state.hands[0].map(c=>makeCard(c,true)));el.style.setProperty('--gaps',Math.max(1,state.hands[0].length-1));const m=B.classify([...selected],state.settings);$('selectedInfo').textContent=selected.size?`${selected.size} 張 · ${m?B.LABELS[m.type]:'未成牌型'}`:'';}
+function renderHand(){
+ const el=$('hand'),remaining=new Set(state.hands[0]),existing=new Map([...el.children].map(node=>[+node.dataset.card,node]));
+ // Keep actual card elements stable while sorting and during asynchronous AI renders.
+ for(const [c,node] of existing)if(!remaining.has(c)){handAnimations.get(c)?.cancel();handAnimations.delete(c);node.remove();existing.delete(c);}
+ for(const [i,c] of state.hands[0].entries()){
+  const node=existing.get(c)||makeCard(c,true);node.classList.toggle('selected',selected.has(c));node.setAttribute('aria-pressed',String(selected.has(c)));
+  if(el.children[i]!==node)el.insertBefore(node,el.children[i]||null);
+ }
+ el.style.setProperty('--gaps',Math.max(1,state.hands[0].length-1));const m=B.classify([...selected],state.settings);$('selectedInfo').textContent=selected.size?`${selected.size} 張 · ${m?B.LABELS[m.type]:'未成牌型'}`:'';
+}
 function playError(){if(state.winner!==null)return '本局已結束';if(motion||state.turn!==0)return '尚未輪到您出牌';return B.validate([...selected],B.viewFor(state,0));}
 function showToast(text){const el=$('toast');clearTimeout(toastTimer);el.textContent=text;el.hidden=false;toastTimer=setTimeout(()=>{el.hidden=true;},2200);}
 function hideToast(){clearTimeout(toastTimer);$('toast').hidden=true;}
@@ -86,7 +115,7 @@ function renderPiles(){
  const m=display.piles[p],slot=document.createElement('div');slot.className='play-slot play-slot-'+p;slot.dataset.player=String(p);
  const pile=document.createElement('div');pile.className='play-pile';pile.id='pile'+p;pile.style.setProperty('--pile-gaps',Math.max(1,(m?.cards.length||1)-1));
  const fresh=display.last?.p===p&&!display.last.pass;slot.classList.toggle('fresh',fresh);slot.classList.toggle('old',!!m&&!fresh);slot.classList.toggle('is-arriving',!!motion&&!motion.pass&&motion.p===p);
- if(m)pile.append(...m.cards.map(c=>makeCard(c)));const label=document.createElement('div');label.className='pile-label';label.textContent=m?`${NAMES[p]} · ${B.LABELS[m.type]}`:'';slot.append(label,pile);t.append(slot);
+ if(m)for(const c of m.cards){const card=makeCard(c);if(p===1||p===3){const frame=document.createElement('div');frame.className='pile-card-frame';frame.append(card);pile.append(frame);}else pile.append(card);}const label=document.createElement('div');label.className='pile-label';label.textContent=m?`${NAMES[p]} · ${B.LABELS[m.type]}`:'';slot.append(label,pile);t.append(slot);
  }
 }
 function render(){
@@ -98,7 +127,7 @@ function render(){
  renderHand();renderControls();
 }
 // Capture the real on-screen origins BEFORE changing the hand or the table.
-function rect(el){if(!el)return null;const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};}
+function rect(el){if(!el)return null;const r=el.getBoundingClientRect(),b=document.body.getBoundingClientRect();return rotatedCanvas()?{x:r.top-b.top,y:b.right-r.right,w:r.height,h:r.width}:{x:r.left-b.left,y:r.top-b.top,w:r.width,h:r.height};}
 function captureAction(p){const seat=$('seat'+p),backs=[...seat.querySelectorAll('.back')];return {p,oldTable:state.table,oldPlayer:state.lastPlayer,oldDisplay:tableDisplay(state),anchor:rect(seat.querySelector('.seat-info')),backs:backs.map(rect),hand:p===0?new Map([...$('hand').querySelectorAll('[data-card]')].map(el=>[+el.dataset.card,rect(el)])):null};}
 function clearMotion(){clearTimeout(motionTimer);motionTimer=null;document.querySelector('.motion-layer')?.remove();motion=null;document.querySelectorAll('.play-slot.is-arriving').forEach(el=>el.classList.remove('is-arriving'));}
 function animateAction(origin,action){
@@ -114,7 +143,7 @@ function animateAction(origin,action){
   duration=MOTION.pass;
   badge.animate(reduced?[{opacity:1},{opacity:1,offset:.8},{opacity:0}]:[{opacity:0,transform:'translate(-50%,-50%) scale(.72)'},{opacity:1,transform:'translate(-50%,-50%) scale(1.08)',offset:.19},{opacity:1,transform:'translate(-50%,-50%) scale(1)',offset:.78},{opacity:0,transform:'translate(-50%,-65%) scale(.96)'}],{duration,fill:'both'});
  }else{
-  const targets=[...$('pile'+p).children];const n=action.move.cards.length;
+  const targets=[...$('pile'+p).querySelectorAll('.card')];const n=action.move.cards.length;
   duration=reduced?240:MOTION.flight+(n-1)*MOTION.stagger;
   action.move.cards.forEach((c,i)=>{
    const end=rect(targets[i]);if(!end)return;
@@ -122,10 +151,11 @@ function animateAction(origin,action){
    const sideways=p===1||p===3,angle=p===1?-90:p===3?90:0;
    const sw=sideways?start.h:start.w,sh=sideways?start.w:start.h;
    const dx=start.x+start.w/2-end.x-end.w/2,dy=start.y+start.h/2-end.y-end.h/2;
-   const sx=sw/end.w,sy=sh/end.h;
-   const ghost=makeCard(c);ghost.classList.add('flight-card');ghost.style.cssText=`left:${end.x}px;top:${end.y}px;width:${end.w}px;height:${end.h}px;`;layer.append(ghost);
+   const ew=sideways?end.h:end.w,eh=sideways?end.w:end.h;
+   const sx=sw/ew,sy=sh/eh;
+   const ghost=makeCard(c);ghost.classList.add('flight-card');ghost.style.cssText=`left:${end.x+(end.w-ew)/2}px;top:${end.y+(end.h-eh)/2}px;width:${ew}px;height:${eh}px;`;layer.append(ghost);
    const transform=`translate(${dx}px,${dy}px) rotate(${angle}deg) scale(${sx},${sy})`;
-   ghost.animate(reduced?[{opacity:0},{opacity:1}]:[{transform,opacity:1},{transform:'translate(0px,0px) rotate(0deg) scale(1,1)',opacity:1}],{duration:reduced?duration:MOTION.flight,delay:reduced?0:i*MOTION.stagger,easing:'cubic-bezier(.22,.72,.24,1)',fill:'both'});
+   ghost.animate(reduced?[{opacity:0},{opacity:1}]:[{transform,opacity:1},{transform:`translate(0px,0px) rotate(${angle}deg) scale(1,1)`,opacity:1}],{duration:reduced?duration:MOTION.flight,delay:reduced?0:i*MOTION.stagger,easing:'cubic-bezier(.22,.72,.24,1)',fill:'both'});
   });
  }
  // No next action or winner dialog until the current motion has finished.
@@ -134,7 +164,7 @@ function animateAction(origin,action){
 function schedule(){clearTimeout(timer);if(motion)return;if(state.winner!==null){if(!winShown){winShown=true;const rev=revision;timer=setTimeout(()=>{if(rev!==revision)return;$('winTitle').textContent=state.winner===0?'您獲勝了！':`${NAMES[state.winner]} 獲勝`;$('winText').textContent='本局結束。';if(!document.querySelector('dialog[open]'))$('winDialog').showModal();},350);}return;}if(state.turn===0)return;const rev=revision,p=state.turn;timer=setTimeout(()=>{if(rev!==revision||state.turn!==p||state.winner!==null||motion)return;const origin=captureAction(p);const view=B.viewFor(state,p);const choice=B.chooseAI(view);const result=B.act(state,p,choice?choice.cards:null);if(result.error){const fallback=B.legalMoves(view)[0];const retry=B.act(state,p,fallback?fallback.cards:null);if(retry.error){message='AI 無法完成出牌';render();return;}}afterAction(origin);},MOTION.aiWait);}
 function afterAction(origin){selected=new Set([...selected].filter(c=>state.hands[0].includes(c)));message='';persist();animateAction(origin,state.history.at(-1));}
 function humanPlay(cards){if(motion||state.turn!==0||state.winner!==null)return;const origin=captureAction(0);const result=B.act(state,0,cards);if(result.error){showToast(result.error);return;}selected.clear();afterAction(origin);}
-function newRound(){hideToast();revision++;clearTimeout(timer);clearMotion();state=newGameWithCheats(settings);handGesture=null;selected.clear();message='';winShown=false;for(const d of document.querySelectorAll('dialog[open]'))d.close();persist();render();schedule();}
+function newRound(){hideToast();revision++;clearTimeout(timer);clearMotion();cancelHandAnimations();state=newGameWithCheats(settings);handGesture=null;selected.clear();message='';winShown=false;for(const d of document.querySelectorAll('dialog[open]'))d.close();persist();render();schedule();}
 $('play').addEventListener('click',()=>{const error=playError();if(error){showToast(error);return;}hideToast();humanPlay([...selected]);});$('pass').addEventListener('click',()=>{hideToast();humanPlay(null);});
 $('restart').addEventListener('click',()=>{if(state.winner!==null)newRound();else $('restartDialog').showModal();});$('confirmRestart').addEventListener('click',newRound);$('newRound').addEventListener('click',newRound);
 $('settingsBtn').addEventListener('click',()=>{$('lastCard').checked=settings.lastCard;$('twoPair').checked=settings.twoPair;for(const key of ['cheatSpade2','cheatFour','cheatStraightFlush'])$(key).checked=!!settings[key];$('cheatSettings').open=false;$('settingsDialog').showModal();});$('saveSettings').addEventListener('click',()=>{settings={lastCard:$('lastCard').checked,twoPair:$('twoPair').checked,cheatSpade2:$('cheatSpade2').checked,cheatFour:$('cheatFour').checked,cheatStraightFlush:$('cheatStraightFlush').checked};write(SETTINGS_KEY,settings);$('settingsDialog').close();});
@@ -145,3 +175,7 @@ async function checkOffline(){const el=$('offlineStatus');if(!('serviceWorker' i
 checkOffline();navigator.serviceWorker?.addEventListener('controllerchange',checkOffline);
 if(navigator.storage?.persist){const requestPersistence=()=>{navigator.storage.persist().then(checkOffline).catch(()=>{});};document.addEventListener('pointerdown',requestPersistence,{once:true});}
 persist();render();schedule();
+
+// The browser may rotate while playing. Finish any in-flight action safely and redraw.
+let lastCanvasSize=`${window.innerWidth}x${window.innerHeight}`;
+window.addEventListener('resize',()=>{const size=`${window.innerWidth}x${window.innerHeight}`;if(size===lastCanvasSize)return;lastCanvasSize=size;handGesture=null;cancelHandAnimations();if(motion){clearMotion();render();schedule();}});
