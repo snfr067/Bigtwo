@@ -1,6 +1,6 @@
 'use strict';
 // Change VERSION whenever any of the app files change.
-const VERSION='v6';
+const VERSION='v6.1';
 const PREFIX='tw-big-two:'+self.registration.scope+':';
 const CACHE=PREFIX+VERSION;
 const FILES=['./','./index.html','./style.css','./rules.js','./app.js','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'];

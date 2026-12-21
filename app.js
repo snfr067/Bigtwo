@@ -101,16 +101,16 @@ function showToast(text){const el=$('toast');clearTimeout(toastTimer);el.textCon
 function hideToast(){clearTimeout(toastTimer);$('toast').hidden=true;}
 function renderControls(){const human=!motion&&state.winner===null&&state.turn===0;const view=B.viewFor(state,0);$('message').textContent=message;$('pass').disabled=!human||!B.canPass(view);const invalid=!!playError();$('play').classList.toggle('unavailable',invalid);$('play').setAttribute('aria-disabled',String(invalid));}
 // Last played cards per seat, within the current trick. Passing does not overwrite them.
-// Brightness follows the latest action, including a Pass. The valid target is separately labeled.
+// Brightness follows the last actual play; Pass never changes the highlighted pile.
 function tableDisplay(game){
  const piles=[null,null,null,null];let last=null;
  if(!game.table)return {piles,last};
  let passes=0,start=0;for(let i=0;i<game.history.length;i++){const a=game.history[i];passes=a.pass?passes+1:0;if(passes===3){start=i+1;passes=0;}}
- for(let i=start;i<game.history.length;i++){const a=game.history[i];if(a.move)piles[a.p]=a.move;last=a;}
+ for(let i=start;i<game.history.length;i++){const a=game.history[i];if(a.move){piles[a.p]=a.move;last=a;}}
  return {piles,last};
 }
 function renderPiles(){
- const t=$('tableCards');const display=motion?.pass&&!state.table?{...motion.oldDisplay,last:{p:motion.p,pass:true}}:tableDisplay(state);
+ const t=$('tableCards');const display=motion?.pass&&!state.table?motion.oldDisplay:tableDisplay(state);
  t.replaceChildren();for(let p=0;p<4;p++){
  const m=display.piles[p],slot=document.createElement('div');slot.className='play-slot play-slot-'+p;slot.dataset.player=String(p);
  const pile=document.createElement('div');pile.className='play-pile';pile.id='pile'+p;pile.style.setProperty('--pile-gaps',Math.max(1,(m?.cards.length||1)-1));
